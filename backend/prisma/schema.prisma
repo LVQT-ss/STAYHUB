@@ -1,0 +1,445 @@
+// STAYHUB — Database Schema
+// Hotel/motel booking platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// === ENUMS ===
+
+enum UserRole {
+  ADMIN
+  HOST
+  GUEST
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  BANNED
+  PENDING_APPROVAL
+}
+
+enum PropertyType {
+  HOTEL
+  MOTEL
+  HOMESTAY
+  APARTMENT
+  VILLA
+  RESORT
+}
+
+enum PropertyStatus {
+  DRAFT
+  PENDING_REVIEW
+  ACTIVE
+  INACTIVE
+  REJECTED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+  NO_SHOW
+  REFUNDED
+}
+
+enum PaymentMethod {
+  MOMO
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+// === MODELS ===
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  phone        String?    @unique
+  passwordHash String?    @map("password_hash")
+  fullName     String     @map("full_name")
+  avatar       String?
+  role         UserRole   @default(GUEST)
+  status       UserStatus @default(ACTIVE)
+
+  // OAuth
+  googleId String? @unique @map("google_id")
+  provider String  @default("LOCAL")
+
+  // Host info (only when role = HOST)
+  businessName    String? @map("business_name")
+  businessLicense String? @map("business_license")
+  bankName        String? @map("bank_name")
+  bankAccount     String? @map("bank_account")
+  bankHolder      String? @map("bank_holder")
+
+  // Admin approves host
+  approvedAt   DateTime? @map("approved_at")
+  approvedById String?   @map("approved_by_id")
+  rejectReason String?   @map("reject_reason")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  properties    Property[]
+  bookings      Booking[]       @relation("GuestBookings")
+  reviews       Review[]
+  complaints    Complaint[]     @relation("ComplaintAuthor")
+  payouts       Payout[]
+  favorites     Favorite[]
+  notifications Notification[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("refresh_tokens")
+}
+
+model Property {
+  id     String @id @default(cuid())
+  hostId String @map("host_id")
+  slug   String @unique
+
+  name        String
+  type        PropertyType
+  description String         @db.Text
+  status      PropertyStatus @default(DRAFT)
+
+  // Location
+  address   String
+  ward      String?
+  district  String
+  city      String
+  latitude  Decimal? @db.Decimal(10, 7)
+  longitude Decimal? @db.Decimal(10, 7)
+
+  // Images
+  thumbnail String?
+  images    String[]
+
+  // General amenities
+  amenities String[]
+
+  // Policies
+  checkInTime  String @default("14:00") @map("check_in_time")
+  checkOutTime String @default("12:00") @map("check_out_time")
+  cancelPolicy String @default("FLEXIBLE") @map("cancel_policy")
+
+  // SEO
+  metaTitle String? @map("meta_title")
+  metaDesc  String? @map("meta_desc")
+
+  // Stats
+  avgRating   Decimal @default(0) @map("avg_rating") @db.Decimal(3, 2)
+  reviewCount Int     @default(0) @map("review_count")
+  viewCount   Int     @default(0) @map("view_count")
+
+  isFeatured Boolean @default(false) @map("is_featured")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  host      User        @relation(fields: [hostId], references: [id])
+  roomTypes RoomType[]
+  bookings  Booking[]
+  reviews   Review[]
+  favorites Favorite[]
+
+  @@index([hostId])
+  @@index([city])
+  @@index([district])
+  @@index([status])
+  @@index([type])
+  @@index([isFeatured])
+  @@map("properties")
+}
+
+model RoomType {
+  id         String @id @default(cuid())
+  propertyId String @map("property_id")
+
+  name        String
+  description String? @db.Text
+  images      String[]
+
+  // Capacity
+  maxGuests Int    @map("max_guests")
+  bedType   String @map("bed_type")
+  area      Int?
+
+  // Pricing
+  pricePerNight Decimal @map("price_per_night") @db.Decimal(15, 2)
+  currency      String  @default("VND")
+
+  // Room amenities
+  amenities String[]
+
+  // Quantity
+  totalRooms Int     @map("total_rooms")
+  isActive   Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  property     Property      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  bookings     Booking[]
+  blockedDates BlockedDate[]
+
+  @@index([propertyId])
+  @@map("room_types")
+}
+
+model BlockedDate {
+  id         String   @id @default(cuid())
+  roomTypeId String   @map("room_type_id")
+  date       DateTime @db.Date
+  reason     String?
+
+  roomType RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+
+  @@unique([roomTypeId, date])
+  @@index([roomTypeId])
+  @@index([date])
+  @@map("blocked_dates")
+}
+
+model Booking {
+  id            String @id @default(cuid())
+  bookingNumber String @unique @map("booking_number")
+  guestId       String @map("guest_id")
+  propertyId    String @map("property_id")
+  roomTypeId    String @map("room_type_id")
+
+  // Time
+  checkIn  DateTime @map("check_in") @db.Date
+  checkOut DateTime @map("check_out") @db.Date
+  nights   Int
+
+  // Guests
+  adults   Int @default(1)
+  children Int @default(0)
+
+  // Pricing (snapshot)
+  pricePerNight Decimal @map("price_per_night") @db.Decimal(15, 2)
+  totalAmount   Decimal @map("total_amount") @db.Decimal(15, 2)
+  currency      String  @default("VND")
+
+  // Guest info (snapshot)
+  guestName  String @map("guest_name")
+  guestEmail String @map("guest_email")
+  guestPhone String @map("guest_phone")
+
+  status BookingStatus @default(PENDING)
+
+  // Notes
+  guestNote String? @map("guest_note")
+  hostNote  String? @map("host_note")
+
+  // Timestamps
+  confirmedAt  DateTime? @map("confirmed_at")
+  checkedInAt  DateTime? @map("checked_in_at")
+  checkedOutAt DateTime? @map("checked_out_at")
+  cancelledAt  DateTime? @map("cancelled_at")
+  cancelReason String?   @map("cancel_reason")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  guest    User     @relation("GuestBookings", fields: [guestId], references: [id])
+  property Property @relation(fields: [propertyId], references: [id])
+  roomType RoomType @relation(fields: [roomTypeId], references: [id])
+  payments Payment[]
+  review   Review?
+
+  @@index([guestId])
+  @@index([propertyId])
+  @@index([roomTypeId])
+  @@index([status])
+  @@index([checkIn])
+  @@index([checkOut])
+  @@map("bookings")
+}
+
+model Payment {
+  id        String @id @default(cuid())
+  bookingId String @map("booking_id")
+  userId    String @map("user_id")
+
+  amount   Decimal       @db.Decimal(15, 2)
+  method   PaymentMethod
+  status   PaymentStatus @default(PENDING)
+  currency String        @default("VND")
+
+  momoTransId  String? @map("momo_trans_id")
+  bankTransRef String? @map("bank_trans_ref")
+  receiptImage String? @map("receipt_image")
+
+  confirmedById String?   @map("confirmed_by_id")
+  confirmedAt   DateTime? @map("confirmed_at")
+
+  paidAt    DateTime? @map("paid_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  booking Booking @relation(fields: [bookingId], references: [id])
+
+  @@index([bookingId])
+  @@index([status])
+  @@map("payments")
+}
+
+model Payout {
+  id     String @id @default(cuid())
+  hostId String @map("host_id")
+
+  amount   Decimal @db.Decimal(15, 2)
+  currency String  @default("VND")
+
+  // Bank info
+  bankName    String @map("bank_name")
+  bankAccount String @map("bank_account")
+  bankHolder  String @map("bank_holder")
+
+  status      String    @default("PENDING")
+  processedAt DateTime? @map("processed_at")
+  note        String?
+
+  // Payment period
+  periodFrom DateTime @map("period_from")
+  periodTo   DateTime @map("period_to")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  host User @relation(fields: [hostId], references: [id])
+
+  @@index([hostId])
+  @@index([status])
+  @@map("payouts")
+}
+
+model Review {
+  id         String @id @default(cuid())
+  bookingId  String @unique @map("booking_id")
+  guestId    String @map("guest_id")
+  propertyId String @map("property_id")
+
+  // Detailed ratings
+  overallRating     Int @map("overall_rating")
+  cleanlinessRating Int @map("cleanliness_rating")
+  locationRating    Int @map("location_rating")
+  serviceRating     Int @map("service_rating")
+  valueRating       Int @map("value_rating")
+
+  content String @db.Text
+  images  String[]
+
+  // Host reply
+  hostReply     String?   @map("host_reply") @db.Text
+  hostRepliedAt DateTime? @map("host_replied_at")
+
+  isApproved Boolean @default(true) @map("is_approved")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  booking  Booking  @relation(fields: [bookingId], references: [id])
+  guest    User     @relation(fields: [guestId], references: [id])
+  property Property @relation(fields: [propertyId], references: [id])
+
+  @@index([propertyId])
+  @@index([guestId])
+  @@map("reviews")
+}
+
+model Favorite {
+  id         String @id @default(cuid())
+  userId     String @map("user_id")
+  propertyId String @map("property_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, propertyId])
+  @@map("favorites")
+}
+
+model Complaint {
+  id     String @id @default(cuid())
+  userId String @map("user_id")
+
+  subject    String
+  content    String @db.Text
+  images     String[]
+  bookingRef String? @map("booking_ref")
+
+  status    ComplaintStatus @default(OPEN)
+  adminNote String?         @map("admin_note") @db.Text
+
+  resolvedAt DateTime? @map("resolved_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation("ComplaintAuthor", fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@map("complaints")
+}
+
+model Notification {
+  id     String @id @default(cuid())
+  userId String @map("user_id")
+
+  title   String
+  content String
+  type    String
+  data    Json?
+  isRead  Boolean @default(false) @map("is_read")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@map("notifications")
+}
+
+model Setting {
+  id    String @id @default(cuid())
+  key   String @unique
+  value Json
+
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
